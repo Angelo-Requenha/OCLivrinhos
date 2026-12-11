@@ -6,6 +6,9 @@ Uso:
     python main.py arquivo.pdf "Titulo do Livro"
     python main.py arquivo.pdf "Titulo do Livro" -o saida.pdf --config outro_config.txt
     python main.py --fontes          (lista as fontes e seus indices)
+    python main.py --calibrar        (folha para medir o deslocamento da impressora)
+    python main.py volume.pdf "Titulo" --capitulos 5 27 49 --fim 70 [--manga]
+                                     (um livrinho por capitulo)
 
 As opcoes de montagem (modo, borda, papel, margens...) ficam no config.txt.
 """
@@ -15,8 +18,10 @@ import sys
 from pathlib import Path
 
 from src import fontes
+from src.calibracao import gerar_calibracao
 from src.arquivos import caminho_livre, nome_do_titulo
 from src.configuracao import ErroConfig, carregar
+from src.capitulos import dividir, ler_paginas, paginas_do_capitulo
 from src.montagem import montar
 
 PASTA = Path(__file__).resolve().parent
@@ -36,6 +41,16 @@ def main() -> int:
                     help="arquivo de configuracao (padrao: config.txt ao lado do main.py)")
     ap.add_argument("--fontes", action="store_true",
                     help="lista as fontes de uteis/fontes com seus indices e sai")
+    ap.add_argument("--calibrar", action="store_true",
+                    help="gera livrinhos/calibracao.pdf para centralizar as linhas de corte")
+    ap.add_argument("--capitulos", type=int, nargs="+", metavar="PAGINA",
+                    help="pagina onde comeca cada capitulo; gera um livrinho por capitulo")
+    ap.add_argument("--fim", type=int, metavar="PAGINA",
+                    help="pagina onde acaba o ultimo capitulo (obrigatorio com --capitulos)")
+    ap.add_argument("--titulos", nargs="+", metavar="TITULO",
+                    help='titulo de cada capitulo (padrao: "<titulo> - Capitulo N")')
+    ap.add_argument("--manga", action="store_true",
+                    help="inverte as paginas do PDF antes de montar (leitura da direita p/ esquerda)")
     a = ap.parse_args()
 
     if a.fontes:
@@ -43,8 +58,25 @@ def main() -> int:
         print(fontes.descrever(PASTA_FONTES))
         return 0
 
+    try:
+        cfg = carregar(a.config)
+    except ErroConfig as e:
+        print(e)
+        return 1
+
+    if a.calibrar:
+        saida = gerar_calibracao(a.saida or PASTA_LIVROS / "calibracao.pdf", cfg)
+        print(f"Gerado  : {saida}")
+        print(f"Imprima frente e verso, virar na borda {cfg.borda}, tamanho real (100%),")
+        print("e siga as instrucoes impressas na folha.")
+        return 0
+
     if a.entrada is None or a.titulo is None:
         ap.error("informe o PDF e o titulo da capa, ex.: python main.py livro.pdf \"Meu Titulo\"")
+    if a.capitulos is None and (a.fim is not None or a.titulos):
+        ap.error("--fim e --titulos so valem junto com --capitulos")
+    if a.capitulos is not None and a.fim is None:
+        ap.error("com --capitulos, informe tambem --fim (pagina onde acaba o ultimo capitulo)")
 
     if not a.entrada.is_file():
         print(f"Arquivo nao encontrado: {a.entrada}")
@@ -56,40 +88,78 @@ def main() -> int:
         return 1
 
     try:
-        cfg = carregar(a.config)
-    except ErroConfig as e:
-        print(e)
-        return 1
-
-    try:
         fonte = fontes.carregar(PASTA_FONTES, cfg.titulo_fonte)
     except fontes.ErroFonte as e:
         print(e)
         return 1
 
+    try:
+        paginas = ler_paginas(a.entrada, cfg.cortar_margem_branca)
+    except ValueError as e:
+        print(f"Erro: {e}")
+        return 1
+
+    if a.capitulos is None:
+        livro = paginas[::-1] if a.manga else paginas
+        saida = a.saida or caminho_livre(PASTA_LIVROS, nome_do_titulo(titulo))
+        if not gerar(livro, saida, titulo, cfg, fonte):
+            return 1
+        print(f"\nImprima: frente e verso, paisagem, virar na borda {cfg.borda}, tamanho real (100%).")
+        return 0
+
+    # ---- um livrinho por capitulo ----
+    try:
+        caps = dividir(len(paginas), a.capitulos, a.fim)
+    except ValueError as e:
+        print(f"Erro nos capitulos: {e}")
+        return 1
+    if a.titulos and len(a.titulos) != len(caps):
+        print(f"Erro: {len(caps)} capitulo(s), mas {len(a.titulos)} titulo(s) em --titulos.")
+        return 1
+
+    pasta = a.saida or PASTA_LIVROS / nome_do_titulo(titulo)
+    fora = (caps[0].inicio - 1) + (len(paginas) - a.fim)
+    print(f"PDF     : {len(paginas)} paginas -> {len(caps)} capitulo(s)"
+          f"{f', {fora} pagina(s) de fora' if fora else ''}"
+          f"{' | manga: paginas invertidas' if a.manga else ''}")
+    print(f"Pasta   : {pasta}\n")
+
+    falhas = 0
+    for cap in caps:
+        nome = " ".join(a.titulos[cap.numero - 1].split()) if a.titulos else \
+            f"{titulo} - Capitulo {cap.numero}"
+        print(f"Capitulo {cap.numero}: paginas {cap.inicio} a {cap.fim}")
+        saida = caminho_livre(pasta, nome_do_titulo(nome))
+        if not gerar(paginas_do_capitulo(paginas, cap, a.manga), saida, nome, cfg, fonte):
+            falhas += 1
+        print()
+
+    print(f"Imprima: frente e verso, paisagem, virar na borda {cfg.borda}, tamanho real (100%).")
+    return 1 if falhas else 0
+
+
+def gerar(paginas, saida: Path, titulo: str, cfg, fonte) -> bool:
+    """Monta um livrinho e mostra o resumo. Devolve False se deu erro."""
     titulo_capa, trocas, faltando = fonte.adaptar(titulo)
     if trocas:
         print(f"Aviso: a fonte {fonte.arquivo.name} nao tem acentos; trocado {', '.join(trocas)}")
     if faltando:
         print(f"Aviso: a fonte {fonte.arquivo.name} nao tem estes caracteres: {' '.join(faltando)}")
 
-    saida = a.saida or caminho_livre(PASTA_LIVROS, nome_do_titulo(titulo))
-
     try:
-        r = montar(a.entrada, saida, cfg, titulo_capa, fonte)
+        r = montar(paginas, saida, cfg, titulo_capa, fonte)
     except ValueError as e:
         print(f"Erro: {e}")
-        return 1
+        return False
 
-    print(f"Entrada : {r.paginas} paginas + capa \"{titulo_capa}\"")
-    print(f"Saida   : {r.folhas} folha(s) = {r.folhas * 2} lados para imprimir")
+    print(f"  Entrada : {r.paginas} paginas + capa \"{titulo_capa}\"")
+    print(f"  Saida   : {r.folhas} folha(s) = {r.folhas * 2} lados para imprimir")
     if r.brancas:
-        print(f"           ({r.brancas} pagina(s) em branco, incluindo o verso da capa)")
-    print(f"Modo    : {cfg.modo} | papel {cfg.papel} | borda {cfg.borda}")
-    print(f"Fonte   : {cfg.titulo_fonte} = {fonte.arquivo.name}")
-    print(f"Gerado  : {r.saida}")
-    print(f"\nImprima: frente e verso, paisagem, virar na borda {cfg.borda}, tamanho real (100%).")
-    return 0
+        print(f"            ({r.brancas} pagina(s) em branco, incluindo o verso da capa)")
+    print(f"  Modo    : {cfg.modo} | papel {cfg.papel} | borda {cfg.borda}"
+          f" | fonte {cfg.titulo_fonte} = {fonte.arquivo.name}")
+    print(f"  Gerado  : {r.saida}")
+    return True
 
 
 if __name__ == "__main__":

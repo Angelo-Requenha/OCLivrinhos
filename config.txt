@@ -11,20 +11,39 @@
 modo = corte
 
 # Borda de virada configurada na impressora (frente e verso)
-#   curta -> "virar na borda curta" (recomendado para paisagem)
-#   longa -> "virar na borda longa" (o verso e girado para compensar)
-borda = curta
+#   longa -> "virar na borda longa" (padrao da maioria das impressoras;
+#            o verso e girado para compensar)
+#   curta -> "virar na borda curta"
+# Se o verso sair de cabeca para baixo, troque para o outro valor
+# e imprima de novo com a MESMA configuracao da impressora.
+borda = longa
 
 # Tamanho do papel da impressao: A4, A3 ou Letter
 papel = A4
 
 # Margem da folha em mm: area nas bordas onde nada e impresso.
 # A maioria das impressoras nao imprime nos 3-5 mm da borda.
+# Com 0, as linhas de corte ficam nas posicoes exatas da folha
+# (1/4, 1/2 e 3/4 da largura, metade da altura) e a borda do papel
+# e o corte das pontas. Com margem, a grade ganha um contorno de corte.
 margem_folha_mm = 0
 
 # Espacamento em mm entre o conteudo de cada pagina e a linha de corte.
 # Evita que o corte com tesoura pegue o texto.
-espacamento_mm = 1
+espacamento_mm = 0
+
+# ------------------------------------------------------------
+#  Calibracao da impressora
+# ------------------------------------------------------------
+# Toda impressora desloca um pouco a impressao no papel. Para as
+# linhas de corte cairem no centro real da folha:
+#   1. python main.py --calibrar
+#   2. imprima livrinhos/calibracao.pdf frente e verso, tamanho real
+#   3. dobre ao meio, leia as reguas e copie os numeros aqui (mm, aceita negativo)
+ajuste_frente_x_mm = 0
+ajuste_frente_y_mm = 0
+ajuste_verso_x_mm = 0
+ajuste_verso_y_mm = 0
 
 # ------------------------------------------------------------
 #  Encadernacao (grampo ou costura)
@@ -34,16 +53,16 @@ espacamento_mm = 1
 # Fica em um lado so de cada pagina e alterna: paginas impares tem a
 # margem a esquerda, paginas pares a direita (frente e verso da mesma
 # folhinha ficam com a margem na mesma borda do papel).
-margem_encadernacao_mm = 6
+margem_encadernacao_mm = 4
 
 # Tipo de marcacao desenhada na margem de encadernacao
 #   grampo  -> tracos no formato do grampo
 #   costura -> furos ligados por pontilhado (caminho da linha)
-encadernacao = grampo
+encadernacao = costura
 
 # Quantos grampos (ou furos de costura) marcar em cada pagina: 0 a 20
 # 0 = sem marcacao. As marcas sao distribuidas por igual na altura.
-pontos_encadernacao = 3
+pontos_encadernacao = 5
 
 # ------------------------------------------------------------
 
@@ -56,6 +75,17 @@ marcas_corte = sim
 #   sim -> todas usam a mesma escala, mantendo a proporcao do original
 #          (uma pagina menor no PDF sai menor no livrinho)
 mesma_escala = nao
+
+# Corta a margem branca que ja vem em volta do desenho no PDF original
+# (comum em scans de manga). O desenho fica maior sem perder conteudo.
+# Numeros de pagina soltos na margem tambem saem.
+cortar_margem_branca = nao
+
+# Zoom das paginas, em %. 100 = pagina inteira cabe no espaco.
+# Acima de 100 a pagina fica maior e o que passar do espaco e cortado
+# por igual dos dois lados (bom para ler texto pequeno). A capa nao muda.
+# A4 com paginas de manga: 115-120 aproveita toda a altura do espaco.
+zoom_pagina_pct = 100
 
 # Tamanho maximo da fonte do titulo na capa, em pontos, na escala da pagina
 # original (no livrinho impresso ela sai reduzida junto com a pagina).

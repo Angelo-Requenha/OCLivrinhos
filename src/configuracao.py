@@ -23,7 +23,7 @@ class ErroConfig(Exception):
 @dataclass
 class Config:
     modo: str = "corte"
-    borda: str = "curta"
+    borda: str = "longa"
     papel: str = "A4"
     margem_folha_mm: float = 5.0
     espacamento_mm: float = 3.0
@@ -34,6 +34,12 @@ class Config:
     margem_encadernacao_mm: float = 6.0
     encadernacao: str = "grampo"
     pontos_encadernacao: int = 2
+    zoom_pagina_pct: float = 100.0
+    cortar_margem_branca: bool = False
+    ajuste_frente_x_mm: float = 0.0
+    ajuste_frente_y_mm: float = 0.0
+    ajuste_verso_x_mm: float = 0.0
+    ajuste_verso_y_mm: float = 0.0
 
     @property
     def tamanho_papel(self) -> tuple[float, float]:
@@ -54,6 +60,21 @@ def _numero(v: str) -> float:
         raise ValueError("precisa ser um numero") from None
     if n < 0:
         raise ValueError("nao pode ser negativo")
+    return n
+
+
+def _ajuste(v: str) -> float:
+    """Deslocamento de calibracao: pode ser negativo, ate 20 mm."""
+    n = _numero(v.replace("-", "", 1)) * (-1 if v.strip().startswith("-") else 1)
+    if abs(n) > 20:
+        raise ValueError("use de -20 a 20")
+    return n
+
+
+def _zoom(v: str) -> float:
+    n = _numero(v)
+    if not 100 <= n <= 200:
+        raise ValueError("use de 100 a 200")
     return n
 
 
@@ -105,6 +126,12 @@ CONVERSORES = {
     "margem_encadernacao_mm": _numero,
     "encadernacao": lambda v: _texto(v, {"grampo", "costura"}),
     "pontos_encadernacao": _pontos,
+    "zoom_pagina_pct": _zoom,
+    "cortar_margem_branca": _booleano,
+    "ajuste_frente_x_mm": _ajuste,
+    "ajuste_frente_y_mm": _ajuste,
+    "ajuste_verso_x_mm": _ajuste,
+    "ajuste_verso_y_mm": _ajuste,
 }
 
 

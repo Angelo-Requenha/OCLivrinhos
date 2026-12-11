@@ -45,7 +45,7 @@ Para ver as fontes disponíveis para a capa e seus índices:
 python main.py --fontes
 ```
 
-O resultado é salvo na pasta **`livros/`**, com o nome tirado do título (veja abaixo).
+O resultado é salvo na pasta **`livrinhos/`**, com o nome tirado do título (veja abaixo).
 
 Outras formas:
 
@@ -54,9 +54,50 @@ python main.py meu_arquivo.pdf "Título" -o saida.pdf          # escolhe o nome 
 python main.py meu_arquivo.pdf "Título" -c outro_config.txt   # usa outra configuração
 ```
 
+## 📚 Dividir um volume em capítulos
+
+Um PDF grande com vários capítulos pode virar **um livrinho por capítulo**.
+Informe a página onde **começa cada capítulo** e a página onde **acaba o último**:
+
+```
+python main.py volume.pdf "Contos Esmagadores" --capitulos 5 27 49 --fim 70
+```
+
+| Capítulo | Páginas do PDF | Livrinho gerado |
+|---|---|---|
+| 1 | 5 a 26  | `contos-esmagadores-capitulo-1.pdf` |
+| 2 | 27 a 48 | `contos-esmagadores-capitulo-2.pdf` |
+| 3 | 49 a 70 | `contos-esmagadores-capitulo-3.pdf` |
+
+- **Números de página:** os que o leitor de PDF mostra (a primeira página é a 1).
+- **Páginas de fora:** as que vêm antes do primeiro capítulo (1 a 4, como capa e
+  índice do volume) e depois do `--fim` (71 em diante) são ignoradas.
+- **Onde salva:** numa pasta com o nome do volume, dentro de `livrinhos/`
+  (ex.: `livrinhos/contos-esmagadores/`).
+- **Capa de cada livrinho:** por padrão, "Título - Capitulo N". Para dar um
+  nome a cada capítulo, use `--titulos`, um por capítulo, na mesma ordem:
+  ```
+  python main.py volume.pdf "Contos" --capitulos 5 27 49 --fim 70 --titulos "A Escuridao" "O Tunel" "Fim"
+  ```
+- Com `-o`, você escolhe outra pasta para salvar os capítulos.
+
+### 🇯🇵 Mangá (`--manga`)
+Mangá é lido da direita para a esquerda. Com `--manga`, o PDF inteiro é
+**invertido antes do corte** e cada capítulo é montado de trás pra frente: a
+última página do capítulo vira a página 1 do livrinho e a capa (última página)
+fica do lado certo para quem lê mangá.
+
+```
+python main.py volume.pdf "Contos" --capitulos 5 27 49 --fim 70 --manga
+```
+
+Continue informando as páginas **como aparecem no PDF original**: o programa faz
+a conta de trás pra frente sozinho. O `--manga` também funciona sem
+`--capitulos`, para um livrinho só.
+
 ## 📁 Onde o livro é salvo
 
-Todo livro gerado vai para a pasta `livros/`, na raiz do projeto. O nome do arquivo
+Todo livro gerado vai para a pasta `livrinhos/`, na raiz do projeto. O nome do arquivo
 vem do título:
 
 - sem acentos e tudo em minúsculas;
@@ -81,11 +122,15 @@ Basta abrir no Bloco de Notas, mudar o valor e salvar.
 | Opção             | Valores                   | Padrão      | O que faz |
 |-------------------|---------------------------|-------------|-----------|
 | `modo`            | `corte` / `dobra`         | `corte`     | Forma de montar o livrinho (veja abaixo) |
-| `borda`           | `curta` / `longa`         | `curta`     | Borda de virada escolhida na impressora |
+| `borda`           | `longa` / `curta`         | `longa`     | Borda de virada escolhida na impressora. Verso de cabeça para baixo? Troque o valor |
 | `papel`           | `A4` / `A3` / `Letter`    | `A4`        | Tamanho do papel da impressão |
-| `margem_folha_mm` | número                    | `5`         | Faixa em branco nas bordas da folha (a impressora não imprime ali) |
+| `margem_folha_mm` | número                    | `5`         | Faixa em branco nas bordas da folha, com contorno de corte. Com `0`, as linhas ficam nas posições exatas da folha |
+| `ajuste_frente_x_mm` / `ajuste_frente_y_mm` | número (-20 a 20) | `0` | Calibração: desloca a frente para compensar a impressora |
+| `ajuste_verso_x_mm` / `ajuste_verso_y_mm`   | número (-20 a 20) | `0` | Calibração: desloca o verso |
 | `espacamento_mm`  | número                    | `3`         | Folga entre o conteúdo e a linha de corte |
 | `marcas_corte`    | `sim` / `nao`             | `sim`       | Desenha as linhas tracejadas de corte |
+| `cortar_margem_branca` | `sim` / `nao`        | `nao`       | Corta a moldura branca que já vem em volta das páginas do PDF. O desenho fica maior sem perder conteúdo |
+| `zoom_pagina_pct` | número (100 a 200)        | `100`       | Aumenta as páginas; o que passar do espaço é cortado por igual dos lados. Use para texto pequeno |
 | `mesma_escala`    | `sim` / `nao`             | `nao`       | Só para PDFs com páginas de tamanhos diferentes: `nao` faz cada página ocupar todo o seu espaço; `sim` mantém a proporção do original |
 | `titulo_tamanho_fonte` | número (mín. 8)      | `60`        | Tamanho máximo da fonte do título na capa |
 | `titulo_fonte`    | índice (0, 1, 2...)       | `0`         | Qual fonte de `uteis/fontes` usar no título |
@@ -179,8 +224,47 @@ vazios ficam em branco.
 
 1. **Frente e verso** ativado
 2. Orientação **paisagem**
-3. **Virar na borda curta** (ou ajuste `borda = longa` no `config.txt`, se a impressora só tiver essa opção)
+3. **Virar na borda longa**, que é o padrão da maioria das impressoras (combina com `borda = longa`)
 4. Tamanho **real / 100%**. Não use "ajustar à página".
+5. Para mangá e quadrinhos em preto e branco: **escala de cinza** e qualidade **alta**.
+
+### Verso de cabeça para baixo?
+Troque o `borda` no `config.txt` (`longa` ↔ `curta`), gere de novo e imprima
+**com a mesma configuração** da impressora. O verso passa a sair na posição certa.
+
+### 🎯 Linhas de corte fora do centro? Calibre a impressora
+No PDF, as linhas de corte estão sempre nas posições exatas (1/4, 1/2 e 3/4 da
+largura e metade da altura). No papel elas podem sair alguns milímetros
+deslocadas, porque toda impressora puxa o papel com uma pequena folga. Para
+compensar, faça a calibração **uma vez** por impressora:
+
+1. Gere a folha de calibração:
+   ```
+   python main.py --calibrar
+   ```
+2. Imprima `livrinhos/calibracao.pdf` frente e verso, **tamanho real (100%)**.
+3. Dobre a folha exatamente ao meio, alinhando as bordas, e leia o número onde
+   a dobra cruza a régua (cada tracinho = 1 mm). Faça isso nos dois sentidos e
+   nos dois lados (FRENTE e VERSO).
+4. Copie os números, com o sinal, no `config.txt`:
+   ```
+   ajuste_frente_x_mm = 2
+   ajuste_frente_y_mm = -1
+   ajuste_verso_x_mm = -2
+   ajuste_verso_y_mm = 1
+   ```
+A partir daí, todo livrinho sai com as linhas no centro real do papel e as
+páginas ficam do mesmo tamanho, mesmo com `margem_folha_mm = 0`.
+
+> O PDF gerado já avisa o leitor de PDF para imprimir em tamanho real e frente
+> e verso na borda certa. Se o seu leitor ainda mostrar "Ajustar à página",
+> troque para "Tamanho real": ajustar encolhe a folha e tira as linhas do lugar.
+
+### Qualidade da impressão
+O programa não recomprime nada: as imagens do PDF entram no livrinho
+exatamente como estão no original. A nitidez final depende da resolução do PDF
+de origem. Se o PDF já tem imagens pequenas (de site, por exemplo), elas saem
+com essa mesma qualidade.
 
 > 💡 **Dica:** faça um teste com um PDF de páginas numeradas antes da versão
 > final e confira se o 2 ficou atrás do 1. Cada impressora vira o papel de um jeito.
@@ -192,13 +276,16 @@ livrinho/
 ├── main.py              ← ponto de entrada (linha de comando)
 ├── config.txt           ← suas configurações
 ├── README.md
-├── livros/              ← livros gerados (nome = título)
+├── livrinhos/           ← livros gerados (nome = título)
 ├── uteis/
 │   └── fontes/          ← fontes .ttf para o título (índice 0, 1, 2...)
 └── src/
     ├── configuracao.py  ← lê e valida o config.txt
     ├── capa.py          ← cria a página de capa com o título
     ├── fontes.py        ← lista e carrega as fontes de uteis/fontes
+    ├── calibracao.py    ← folha de calibração da impressora (--calibrar)
+    ├── capitulos.py     ← divide o PDF em capítulos e inverte para mangá
+    ├── bordas.py        ← corta a margem branca das páginas originais
     ├── arquivos.py      ← nome e local do arquivo gerado
     ├── ordem.py         ← decide qual página vai em cada posição da folha
     └── montagem.py      ← gera o PDF final e as linhas de corte

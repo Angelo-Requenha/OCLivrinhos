@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from pypdf import PageObject, PdfReader, PdfWriter, Transformation
-from pypdf.generic import DecodedStreamObject, NameObject
+from pypdf import PageObject, PdfWriter, Transformation
+from pypdf.generic import DecodedStreamObject, NameObject, RectangleObject
 
 from .capa import criar_capa
 from .configuracao import MM, Config
@@ -73,19 +73,35 @@ def _area_util(grade: Grade, x: float, y: float, esp: float, mg: float, lado: st
 
 def _colocar(destino: PageObject, origem: PageObject, area: Area,
              escala: float, girar: bool) -> None:
-    """Encaixa 'origem' centralizada na area util."""
+    """Encaixa 'origem' centralizada na area util.
+
+    Com zoom, a pagina fica maior que a area: o excesso e cortado por igual
+    dos dois lados (recorte centralizado), sem invadir as paginas vizinhas.
+    """
     ax, ay, aw, ah = area
     caixa = origem.cropbox
-    sw = float(caixa.width) * escala
-    sh = float(caixa.height) * escala
-    dx = ax + (aw - sw) / 2
-    dy = ay + (ah - sh) / 2
+    w, h = float(caixa.width), float(caixa.height)
+    vw, vh = min(w * escala, aw), min(h * escala, ah)       # parte visivel, na folha
+    rw, rh = vw / escala, vh / escala                       # parte visivel, no original
+    left = float(caixa.left) + (w - rw) / 2
+    bottom = float(caixa.bottom) + (h - rh) / 2
+    dx = ax + (aw - vw) / 2
+    dy = ay + (ah - vh) / 2
 
-    t = Transformation().translate(-float(caixa.left), -float(caixa.bottom))
-    t = t.scale(escala, escala)
+    t = Transformation().translate(-left, -bottom).scale(escala, escala)
     if girar:
-        t = t.rotate(180).translate(sw, sh)
-    destino.merge_transformed_page(origem, t.translate(dx, dy))
+        t = t.rotate(180).translate(vw, vh)
+
+    # o pypdf recorta a pagina incluida pela CropBox: troca so durante a juncao
+    antes = origem.get(NameObject("/CropBox"))
+    origem.cropbox = RectangleObject((left, bottom, left + rw, bottom + rh))
+    try:
+        destino.merge_transformed_page(origem, t.translate(dx, dy))
+    finally:
+        if antes is None:
+            del origem[NameObject("/CropBox")]
+        else:
+            origem[NameObject("/CropBox")] = antes
 
 
 def _circulo(cx: float, cy: float, r: float) -> str:
@@ -161,12 +177,23 @@ def _desenhar_marcas(destino: PageObject, grade: Grade, modo: str) -> None:
     _camada(destino, W, H, cmds)
 
 
-def montar(entrada: Path, saida: Path, cfg: Config, titulo: str, fonte: Fonte) -> Resultado:
-    paginas = list(PdfReader(str(entrada)).pages)
+def preparar_impressao(escritor: PdfWriter, cfg: Config) -> None:
+    """Sugere ao leitor de PDF: tamanho real (sem 'ajustar a pagina') e frente e verso.
+
+    Com 'ajustar a pagina' o leitor encolhe a folha e as linhas de corte saem
+    do lugar. Acrobat e a maioria dos leitores ja abrem a impressao assim.
+    """
+    vp = escritor.create_viewer_preferences()
+    vp.print_scaling = NameObject("/None")
+    vp.duplex = NameObject("/DuplexFlipLongEdge" if cfg.borda == "longa"
+                           else "/DuplexFlipShortEdge")
+
+
+def montar(paginas: list[PageObject], saida: Path, cfg: Config, titulo: str,
+           fonte: Fonte) -> Resultado:
+    """Gera um livrinho com 'paginas' (ja na ordem final) e a capa no fim."""
     if not paginas:
-        raise ValueError("O PDF de entrada nao tem paginas.")
-    for p in paginas:
-        p.transfer_rotation_to_content()   # normaliza paginas com /Rotate
+        raise ValueError("nao ha paginas para montar.")
 
     # capa do mesmo tamanho da primeira pagina do PDF
     caixa = paginas[0].cropbox
@@ -192,6 +219,9 @@ def montar(entrada: Path, saida: Path, cfg: Config, titulo: str, fonte: Fonte) -
     escalas = [_escala(p, area_w, area_h) if p else 0.0 for p in livro]
     if cfg.mesma_escala:
         escalas = [min(e for p, e in zip(livro, escalas) if p)] * total
+    # zoom: aumenta as paginas do PDF (nao a capa) e corta o que passar da area
+    zoom = cfg.zoom_pagina_pct / 100
+    escalas = [e * zoom for e in escalas[:-1]] + [_escala(capa, area_w, area_h)]
 
     escritor = PdfWriter()
     for f in range(folhas):
@@ -218,6 +248,14 @@ def montar(entrada: Path, saida: Path, cfg: Config, titulo: str, fonte: Fonte) -
                 _camada(destino, W, H, enc[lado_folha] + ["Q"])
         if cfg.marcas_corte:
             _desenhar_marcas(frente, grade, cfg.modo)
+
+        # calibracao: compensa o deslocamento da impressora (folha --calibrar)
+        for destino, ax, ay in ((frente, cfg.ajuste_frente_x_mm, cfg.ajuste_frente_y_mm),
+                                (verso, cfg.ajuste_verso_x_mm, cfg.ajuste_verso_y_mm)):
+            if ax or ay:
+                destino.add_transformation(Transformation().translate(ax * MM, ay * MM))
+
+    preparar_impressao(escritor, cfg)
 
     with open(saida, "wb") as fh:
         escritor.write(fh)
