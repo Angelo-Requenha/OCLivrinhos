@@ -1,0 +1,224 @@
+"""Montagem do PDF final: encaixa as paginas na grade e desenha as marcas."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+from pypdf.generic import DecodedStreamObject, NameObject
+
+from .capa import criar_capa
+from .configuracao import MM, Config
+from .fontes import Fonte
+from .ordem import COLS, LINHAS, POR_FOLHA, celulas_da_folha, posicao_verso
+
+
+@dataclass
+class Grade:
+    """Geometria da folha: papel, margem externa e tamanho de cada celula."""
+    W: float
+    H: float
+    margem: float
+
+    @property
+    def cw(self) -> float:
+        return (self.W - 2 * self.margem) / COLS
+
+    @property
+    def ch(self) -> float:
+        return (self.H - 2 * self.margem) / LINHAS
+
+    def origem(self, linha: int, col: int) -> tuple[float, float]:
+        """Canto inferior esquerdo da celula (linha 0 = topo)."""
+        x = self.margem + col * self.cw
+        y = self.H - self.margem - (linha + 1) * self.ch
+        return x, y
+
+
+@dataclass
+class Resultado:
+    paginas: int          # paginas do PDF original (sem a capa)
+    folhas: int
+    brancas: int
+    saida: Path
+
+
+Area = tuple[float, float, float, float]   # x, y, largura, altura
+
+
+def _escala(pagina: PageObject, area_w: float, area_h: float) -> float:
+    caixa = pagina.cropbox
+    return min(area_w / float(caixa.width), area_h / float(caixa.height))
+
+
+def _lado_encadernacao(pagina: int, girar: bool) -> str:
+    """Lado da folha ('esq'/'dir') onde fica a margem de encadernacao.
+
+    Pagina impar = lado direito do livro aberto -> encadernada a esquerda.
+    Pagina par   = lado esquerdo                -> encadernada a direita.
+    Se o verso e impresso girado 180 graus, o lado se inverte na folha.
+    Assim frente e verso de cada folhinha tem a margem na mesma borda fisica.
+    """
+    lado = "esq" if pagina % 2 else "dir"
+    if girar:
+        lado = "dir" if lado == "esq" else "esq"
+    return lado
+
+
+def _area_util(grade: Grade, x: float, y: float, esp: float, mg: float, lado: str) -> Area:
+    """Area da celula onde a pagina e desenhada, descontando espacamento e margem."""
+    esq = esp + (mg if lado == "esq" else 0)
+    dir_ = esp + (mg if lado == "dir" else 0)
+    return x + esq, y + esp, grade.cw - esq - dir_, grade.ch - 2 * esp
+
+
+def _colocar(destino: PageObject, origem: PageObject, area: Area,
+             escala: float, girar: bool) -> None:
+    """Encaixa 'origem' centralizada na area util."""
+    ax, ay, aw, ah = area
+    caixa = origem.cropbox
+    sw = float(caixa.width) * escala
+    sh = float(caixa.height) * escala
+    dx = ax + (aw - sw) / 2
+    dy = ay + (ah - sh) / 2
+
+    t = Transformation().translate(-float(caixa.left), -float(caixa.bottom))
+    t = t.scale(escala, escala)
+    if girar:
+        t = t.rotate(180).translate(sw, sh)
+    destino.merge_transformed_page(origem, t.translate(dx, dy))
+
+
+def _circulo(cx: float, cy: float, r: float) -> str:
+    k = 0.5523 * r
+    return (f"{cx + r:.2f} {cy:.2f} m "
+            f"{cx + r:.2f} {cy + k:.2f} {cx + k:.2f} {cy + r:.2f} {cx:.2f} {cy + r:.2f} c "
+            f"{cx - k:.2f} {cy + r:.2f} {cx - r:.2f} {cy + k:.2f} {cx - r:.2f} {cy:.2f} c "
+            f"{cx - r:.2f} {cy - k:.2f} {cx - k:.2f} {cy - r:.2f} {cx:.2f} {cy - r:.2f} c "
+            f"{cx + k:.2f} {cy - r:.2f} {cx + r:.2f} {cy - k:.2f} {cx + r:.2f} {cy:.2f} c f")
+
+
+def _marcas_encadernacao(cmds: list[str], grade: Grade, x: float, y: float,
+                         lado: str, cfg: Config, esp: float, mg: float) -> None:
+    """Marca onde grampear (tracos) ou costurar (furos) na borda de encadernacao."""
+    n = cfg.pontos_encadernacao
+    if n == 0:
+        return
+
+    if cfg.modo == "dobra":
+        # grampo/costura vai em cima da dobra, que e a propria borda da celula
+        mx = x if lado == "esq" else x + grade.cw
+    else:
+        # no meio da faixa livre entre a borda de corte e o conteudo
+        d = (esp + mg) / 2
+        mx = x + d if lado == "esq" else x + grade.cw - d
+
+    base, topo = y + esp, y + grade.ch - esp
+    ys = [base + (topo - base) * (i + 1) / (n + 1) for i in range(n)]
+
+    if cfg.encadernacao == "grampo":
+        comp, larg = 6 * MM, 0.8 * MM
+        for yi in ys:
+            cmds.append(f"{mx - larg / 2:.2f} {yi - comp / 2:.2f} {larg:.2f} {comp:.2f} re f")
+    else:
+        if n > 1:  # caminho da linha entre os furos
+            cmds.append(f"[1.5 1.5] 0 d {mx:.2f} {ys[0]:.2f} m {mx:.2f} {ys[-1]:.2f} l S [] 0 d")
+        for yi in ys:
+            cmds.append(_circulo(mx, yi, 0.7 * MM))
+
+
+def _camada(destino: PageObject, W: float, H: float, cmds: list[str]) -> None:
+    """Desenha comandos PDF crus por cima da pagina."""
+    camada = PageObject.create_blank_page(width=W, height=H)
+    fluxo = DecodedStreamObject()
+    fluxo.set_data("\n".join(cmds).encode())
+    camada[NameObject("/Contents")] = fluxo
+    destino.merge_page(camada)
+
+
+def _desenhar_marcas(destino: PageObject, grade: Grade, modo: str) -> None:
+    """Linhas tracejadas de corte (e tracinhos de dobra no modo dobra)."""
+    W, H, m = grade.W, grade.H, grade.margem
+    cmds = ["q 0.6 G 0.4 w [4 3] 0 d"]
+
+    if modo == "corte":
+        verticais = [m + grade.cw * c for c in range(1, COLS)]
+    else:
+        verticais = [W / 2]
+    for x in verticais:
+        cmds.append(f"{x:.2f} 0 m {x:.2f} {H:.2f} l S")
+    cmds.append(f"0 {H / 2:.2f} m {W:.2f} {H / 2:.2f} l S")
+
+    if m > 0:  # contorno da area util, para aparar a margem
+        cmds.append(f"{m:.2f} {m:.2f} {W - 2 * m:.2f} {H - 2 * m:.2f} re S")
+
+    if modo == "dobra":
+        cmds.append("[] 0 d")
+        t = 4 * MM
+        for x in (m + grade.cw, m + 3 * grade.cw):
+            for y in (m, H / 2 - t, H / 2, H - m - t):
+                cmds.append(f"{x:.2f} {y:.2f} m {x:.2f} {y + t:.2f} l S")
+    cmds.append("Q")
+    _camada(destino, W, H, cmds)
+
+
+def montar(entrada: Path, saida: Path, cfg: Config, titulo: str, fonte: Fonte) -> Resultado:
+    paginas = list(PdfReader(str(entrada)).pages)
+    if not paginas:
+        raise ValueError("O PDF de entrada nao tem paginas.")
+    for p in paginas:
+        p.transfer_rotation_to_content()   # normaliza paginas com /Rotate
+
+    # capa do mesmo tamanho da primeira pagina do PDF
+    caixa = paginas[0].cropbox
+    capa = criar_capa(titulo, fonte, float(caixa.width), float(caixa.height),
+                      cfg.titulo_tamanho_fonte)
+
+    # A capa e a ULTIMA pagina do livrinho. A penultima e o verso fisico dela
+    # (mesma folhinha / mesmo papel), entao fica sempre em branco.
+    # Por isso o conteudo precisa de 2 posicoes livres no fim.
+    n = len(paginas)
+    folhas = -(-(n + 2) // POR_FOLHA)      # arredonda para cima
+    total = folhas * POR_FOLHA
+    livro: list[PageObject | None] = paginas + [None] * (total - n - 1) + [capa]
+
+    W, H = cfg.tamanho_papel
+    grade = Grade(W, H, cfg.margem_folha_mm * MM)
+    esp = cfg.espacamento_mm * MM
+    mg = cfg.margem_encadernacao_mm * MM
+    area_w, area_h = grade.cw - 2 * esp - mg, grade.ch - 2 * esp
+    if area_w <= 0 or area_h <= 0:
+        raise ValueError("margens/espacamento grandes demais: nao sobra area para as paginas.")
+
+    escalas = [_escala(p, area_w, area_h) if p else 0.0 for p in livro]
+    if cfg.mesma_escala:
+        escalas = [min(e for p, e in zip(livro, escalas) if p)] * total
+
+    escritor = PdfWriter()
+    for f in range(folhas):
+        frente = escritor.add_blank_page(width=W, height=H)
+        verso = escritor.add_blank_page(width=W, height=H)
+        enc = {"frente": ["q 0.45 g 0.45 G 0.5 w"], "verso": ["q 0.45 g 0.45 G 0.5 w"]}
+
+        for linha, col, pf, pa in celulas_da_folha(cfg.modo, f, total):
+            vl, vc, girar = posicao_verso(linha, col, cfg.borda)
+            for lado_folha, pag, (l, c), gira, destino in (
+                ("frente", pf, (linha, col), False, frente),
+                ("verso", pa, (vl, vc), girar, verso),
+            ):
+                if livro[pag - 1] is None:     # pagina em branco: nada impresso
+                    continue
+                x, y = grade.origem(l, c)
+                lado = _lado_encadernacao(pag, gira)
+                area = _area_util(grade, x, y, esp, mg, lado)
+                _colocar(destino, livro[pag - 1], area, escalas[pag - 1], gira)
+                _marcas_encadernacao(enc[lado_folha], grade, x, y, lado, cfg, esp, mg)
+
+        for lado_folha, destino in (("frente", frente), ("verso", verso)):
+            if len(enc[lado_folha]) > 1:
+                _camada(destino, W, H, enc[lado_folha] + ["Q"])
+        if cfg.marcas_corte:
+            _desenhar_marcas(frente, grade, cfg.modo)
+
+    with open(saida, "wb") as fh:
+        escritor.write(fh)
+    return Resultado(n, folhas, total - n - 1, saida)

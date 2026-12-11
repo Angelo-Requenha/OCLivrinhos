@@ -1,0 +1,69 @@
+# ============================================================
+#  Configuracoes do Livrinho
+#  Formato: nome = valor     (linhas com # sao comentarios)
+# ============================================================
+
+# Como o livrinho sera montado
+#   corte -> frente da folha com as paginas impares, verso com as pares.
+#            Recorta 8 folhinhas, empilha e grampeia na lateral.
+#   dobra -> recorta 4 retangulos, encaixa um dentro do outro,
+#            dobra ao meio e grampeia na dobra (estilo revistinha).
+modo = corte
+
+# Borda de virada configurada na impressora (frente e verso)
+#   curta -> "virar na borda curta" (recomendado para paisagem)
+#   longa -> "virar na borda longa" (o verso e girado para compensar)
+borda = curta
+
+# Tamanho do papel da impressao: A4, A3 ou Letter
+papel = A4
+
+# Margem da folha em mm: area nas bordas onde nada e impresso.
+# A maioria das impressoras nao imprime nos 3-5 mm da borda.
+margem_folha_mm = 0
+
+# Espacamento em mm entre o conteudo de cada pagina e a linha de corte.
+# Evita que o corte com tesoura pegue o texto.
+espacamento_mm = 1
+
+# ------------------------------------------------------------
+#  Encadernacao (grampo ou costura)
+# ------------------------------------------------------------
+
+# Margem extra em mm no lado da pagina onde vai o grampo/costura.
+# Fica em um lado so de cada pagina e alterna: paginas impares tem a
+# margem a esquerda, paginas pares a direita (frente e verso da mesma
+# folhinha ficam com a margem na mesma borda do papel).
+margem_encadernacao_mm = 6
+
+# Tipo de marcacao desenhada na margem de encadernacao
+#   grampo  -> tracos no formato do grampo
+#   costura -> furos ligados por pontilhado (caminho da linha)
+encadernacao = grampo
+
+# Quantos grampos (ou furos de costura) marcar em cada pagina: 0 a 20
+# 0 = sem marcacao. As marcas sao distribuidas por igual na altura.
+pontos_encadernacao = 3
+
+# ------------------------------------------------------------
+
+# Desenhar as linhas tracejadas de corte na frente da folha: sim ou nao
+marcas_corte = sim
+
+# So importa se o PDF original misturar paginas de tamanhos diferentes.
+#   nao -> cada pagina e ampliada/reduzida para ocupar todo o seu espaco
+#          (todas ficam visualmente do mesmo tamanho)
+#   sim -> todas usam a mesma escala, mantendo a proporcao do original
+#          (uma pagina menor no PDF sai menor no livrinho)
+mesma_escala = nao
+
+# Tamanho maximo da fonte do titulo na capa, em pontos, na escala da pagina
+# original (no livrinho impresso ela sai reduzida junto com a pagina).
+# Titulos longos sao quebrados em linhas e diminuidos para caber.
+titulo_tamanho_fonte = 60
+
+# Fonte do titulo: indice da fonte na pasta uteis/fontes.
+# As fontes sao numeradas a partir de 0 pela ordem em que foram colocadas
+# na pasta (a mais antiga = 0). Para ver a lista: python main.py --fontes
+# Use a versao Bold (negrito) da fonte para o titulo sair em negrito.
+titulo_fonte = 0
