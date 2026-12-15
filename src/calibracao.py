@@ -13,7 +13,7 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
 
 from .configuracao import MM, Config
-from .montagem import preparar_impressao
+from .montagem import preparar_impressao, tamanho_folha
 
 ALCANCE = 10   # reguas de -10 a +10 mm
 
@@ -53,9 +53,15 @@ def _lado(c: canvas.Canvas, W: float, H: float, nome: str, chave: str) -> None:
     for x in (W * 0.375, W * 0.625):
         _regua_y(c, H, x)
 
+    retrato = H > W
     c.setFont("Helvetica-Bold", 28)
-    c.drawCentredString(W * 0.25, H * 0.86, nome)
-    c.setFont("Helvetica", 9)
+    if retrato:   # folha em pe: titulo embaixo, texto em cima ocupando a largura
+        c.drawCentredString(W * 0.25, H * 0.10, nome)
+        x_texto, tam = W * 0.06, 8
+    else:
+        c.drawCentredString(W * 0.25, H * 0.86, nome)
+        x_texto, tam = W * 0.53, 9
+    c.setFont("Helvetica", tam)
     linhas = [
         "1. Dobre a folha exatamente ao meio, alinhando as bordas do papel.",
         "2. Abra e dobre ao meio no outro sentido.",
@@ -66,12 +72,12 @@ def _lado(c: canvas.Canvas, W: float, H: float, nome: str, chave: str) -> None:
         "Esta folha ignora os ajustes atuais: copie o numero lido direto.",
     ]
     for i, t in enumerate(linhas):
-        c.drawString(W * 0.53, H * 0.94 - i * 12, t)
+        c.drawString(x_texto, H * 0.94 - i * (tam + 3), t)
     c.showPage()
 
 
 def gerar_calibracao(saida: Path, cfg: Config) -> Path:
-    W, H = cfg.tamanho_papel
+    W, H = tamanho_folha(cfg)
     buf = BytesIO()
     c = canvas.Canvas(buf, pagesize=(W, H))
     _lado(c, W, H, "FRENTE", "ajuste_frente")

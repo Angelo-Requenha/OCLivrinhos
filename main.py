@@ -67,7 +67,7 @@ def main() -> int:
     if a.calibrar:
         saida = gerar_calibracao(a.saida or PASTA_LIVROS / "calibracao.pdf", cfg)
         print(f"Gerado  : {saida}")
-        print(f"Imprima frente e verso, virar na borda {cfg.borda}, tamanho real (100%),")
+        print(f"Imprima frente e verso, {orientacao(cfg)}, virar na borda {cfg.borda}, tamanho real (100%),")
         print("e siga as instrucoes impressas na folha.")
         return 0
 
@@ -104,7 +104,8 @@ def main() -> int:
         saida = a.saida or caminho_livre(PASTA_LIVROS, nome_do_titulo(titulo))
         if not gerar(livro, saida, titulo, cfg, fonte):
             return 1
-        print(f"\nImprima: frente e verso, paisagem, virar na borda {cfg.borda}, tamanho real (100%).")
+        print()
+        instrucoes(cfg)
         return 0
 
     # ---- um livrinho por capitulo ----
@@ -134,8 +135,37 @@ def main() -> int:
             falhas += 1
         print()
 
-    print(f"Imprima: frente e verso, paisagem, virar na borda {cfg.borda}, tamanho real (100%).")
+    instrucoes(cfg)
     return 1 if falhas else 0
+
+
+def orientacao(cfg) -> str:
+    return "retrato" if cfg.modo == "dobra_dupla" else "paisagem"
+
+
+def instrucoes(cfg) -> None:
+    print(f"Imprima: frente e verso, {orientacao(cfg)}, virar na borda {cfg.borda}, tamanho real (100%).")
+    if cfg.modo == "dobra_pares":
+        print("""
+Para montar:
+  1. Recorte cada folha em 4 retangulos (linhas tracejadas).
+  2. Dobre cada retangulo ao meio, com o lado das linhas de corte para fora.
+  3. Empilhe as dobras em ordem: a das paginas 1-4 em cima, depois 5-8, 9-12...
+     (na folha: em cima a esquerda, em cima a direita, embaixo a esquerda,
+     embaixo a direita, e segue na proxima folha).
+  4. Grampeie/costure a pilha perto da dobra, em cima das marcacoes.""")
+        return
+    if cfg.modo != "dobra_dupla":
+        return
+    print("""
+Para dobrar (cada folha):
+  1. Segure a folha em pe pelo lado dos tracinhos de dobra, com as paginas em pe
+     embaixo, viradas para voce (na folha 1: paginas 2 e 7).
+  2. Dobra 1: traga a metade de cima para baixo, sobre voce.
+  3. Gire 90 graus para a DIREITA (a dobra 1 fica do lado direito).
+  4. Dobra 2: traga de novo a metade de cima para baixo.
+  5. Corte so a dobra 1. Encaixe cada folha no meio da anterior (a folha 1 por fora)
+     e grampeie/costure na dobra 2, que e a lombada.""")
 
 
 def gerar(paginas, saida: Path, titulo: str, cfg, fonte) -> bool:
@@ -156,6 +186,8 @@ def gerar(paginas, saida: Path, titulo: str, cfg, fonte) -> bool:
     print(f"  Saida   : {r.folhas} folha(s) = {r.folhas * 2} lados para imprimir")
     if r.brancas:
         print(f"            ({r.brancas} pagina(s) em branco, incluindo o verso da capa)")
+    if r.sobra:
+        print(f"            ({r.sobra // 4} retangulo(s) vazio(s) na ultima folha: pode descartar)")
     print(f"  Modo    : {cfg.modo} | papel {cfg.papel} | borda {cfg.borda}"
           f" | fonte {cfg.titulo_fonte} = {fonte.arquivo.name}")
     print(f"  Gerado  : {r.saida}")

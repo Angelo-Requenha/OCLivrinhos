@@ -9,7 +9,7 @@ from pypdf.generic import DecodedStreamObject, NameObject, RectangleObject
 from .capa import criar_capa
 from .configuracao import MM, Config
 from .fontes import Fonte
-from .ordem import COLS, LINHAS, POR_FOLHA, celulas_da_folha, posicao_verso
+from .ordem import Layout, celulas_da_folha, layout_do_modo, posicao_verso
 
 
 @dataclass
@@ -18,14 +18,16 @@ class Grade:
     W: float
     H: float
     margem: float
+    cols: int
+    linhas: int
 
     @property
     def cw(self) -> float:
-        return (self.W - 2 * self.margem) / COLS
+        return (self.W - 2 * self.margem) / self.cols
 
     @property
     def ch(self) -> float:
-        return (self.H - 2 * self.margem) / LINHAS
+        return (self.H - 2 * self.margem) / self.linhas
 
     def origem(self, linha: int, col: int) -> tuple[float, float]:
         """Canto inferior esquerdo da celula (linha 0 = topo)."""
@@ -40,9 +42,16 @@ class Resultado:
     folhas: int
     brancas: int
     saida: Path
+    sobra: int = 0        # posicoes sem uso na ultima folha (retangulos vazios)
 
 
 Area = tuple[float, float, float, float]   # x, y, largura, altura
+
+
+def tamanho_folha(cfg: Config) -> tuple[float, float]:
+    """Largura x altura da folha: deitada nos modos corte/dobra, em pe no dobra_dupla."""
+    W, H = cfg.tamanho_papel
+    return (H, W) if layout_do_modo(cfg.modo).retrato else (W, H)
 
 
 def _escala(pagina: PageObject, area_w: float, area_h: float) -> float:
@@ -120,11 +129,11 @@ def _marcas_encadernacao(cmds: list[str], grade: Grade, x: float, y: float,
     if n == 0:
         return
 
-    if cfg.modo == "dobra":
+    if cfg.modo in ("dobra", "dobra_dupla"):
         # grampo/costura vai em cima da dobra, que e a propria borda da celula
         mx = x if lado == "esq" else x + grade.cw
     else:
-        # no meio da faixa livre entre a borda de corte e o conteudo
+        # no meio da faixa livre entre a borda (corte, ou a dobra no dobra_pares) e o conteudo
         d = (esp + mg) / 2
         mx = x + d if lado == "esq" else x + grade.cw - d
 
@@ -151,13 +160,34 @@ def _camada(destino: PageObject, W: float, H: float, cmds: list[str]) -> None:
     destino.merge_page(camada)
 
 
+def _marcas_dobra_dupla(destino: PageObject, grade: Grade) -> None:
+    """Tracinhos nas pontas das duas dobras; nao ha linha de corte.
+
+    Dobra 1 (horizontal, a que e cortada depois): traco duplo.
+    Dobra 2 (vertical, a lombada): traco simples.
+    """
+    W, H, m = grade.W, grade.H, grade.margem
+    t, d = 5 * MM, 0.8 * MM
+    cmds = ["q 0.5 G 0.5 w"]
+    for x0, x1 in ((m, m + t), (W - m - t, W - m)):
+        for y in (H / 2 - d / 2, H / 2 + d / 2):
+            cmds.append(f"{x0:.2f} {y:.2f} m {x1:.2f} {y:.2f} l S")
+    for y0, y1 in ((m, m + t), (H - m - t, H - m)):
+        cmds.append(f"{W / 2:.2f} {y0:.2f} m {W / 2:.2f} {y1:.2f} l S")
+    cmds.append("Q")
+    _camada(destino, W, H, cmds)
+
+
 def _desenhar_marcas(destino: PageObject, grade: Grade, modo: str) -> None:
     """Linhas tracejadas de corte (e tracinhos de dobra no modo dobra)."""
+    if modo == "dobra_dupla":
+        _marcas_dobra_dupla(destino, grade)
+        return
     W, H, m = grade.W, grade.H, grade.margem
     cmds = ["q 0.6 G 0.4 w [4 3] 0 d"]
 
     if modo == "corte":
-        verticais = [m + grade.cw * c for c in range(1, COLS)]
+        verticais = [m + grade.cw * c for c in range(1, grade.cols)]
     else:
         verticais = [W / 2]
     for x in verticais:
@@ -167,7 +197,7 @@ def _desenhar_marcas(destino: PageObject, grade: Grade, modo: str) -> None:
     if m > 0:  # contorno da area util, para aparar a margem
         cmds.append(f"{m:.2f} {m:.2f} {W - 2 * m:.2f} {H - 2 * m:.2f} re S")
 
-    if modo == "dobra":
+    if modo in ("dobra", "dobra_pares"):
         cmds.append("[] 0 d")
         t = 4 * MM
         for x in (m + grade.cw, m + 3 * grade.cw):
@@ -203,13 +233,14 @@ def montar(paginas: list[PageObject], saida: Path, cfg: Config, titulo: str,
     # A capa e a ULTIMA pagina do livrinho. A penultima e o verso fisico dela
     # (mesma folhinha / mesmo papel), entao fica sempre em branco.
     # Por isso o conteudo precisa de 2 posicoes livres no fim.
+    lay: Layout = layout_do_modo(cfg.modo)
     n = len(paginas)
-    folhas = -(-(n + 2) // POR_FOLHA)      # arredonda para cima
-    total = folhas * POR_FOLHA
+    total = -(-(n + 2) // lay.bloco) * lay.bloco     # arredonda para cima
+    folhas = -(-total // lay.por_folha)
     livro: list[PageObject | None] = paginas + [None] * (total - n - 1) + [capa]
 
-    W, H = cfg.tamanho_papel
-    grade = Grade(W, H, cfg.margem_folha_mm * MM)
+    W, H = tamanho_folha(cfg)
+    grade = Grade(W, H, cfg.margem_folha_mm * MM, lay.cols, lay.linhas)
     esp = cfg.espacamento_mm * MM
     mg = cfg.margem_encadernacao_mm * MM
     area_w, area_h = grade.cw - 2 * esp - mg, grade.ch - 2 * esp
@@ -229,11 +260,11 @@ def montar(paginas: list[PageObject], saida: Path, cfg: Config, titulo: str,
         verso = escritor.add_blank_page(width=W, height=H)
         enc = {"frente": ["q 0.45 g 0.45 G 0.5 w"], "verso": ["q 0.45 g 0.45 G 0.5 w"]}
 
-        for linha, col, pf, pa in celulas_da_folha(cfg.modo, f, total):
-            vl, vc, girar = posicao_verso(linha, col, cfg.borda)
+        for linha, col, pf, pa, invertida in celulas_da_folha(cfg.modo, f, total):
+            vl, vc, girar = posicao_verso(linha, col, cfg.borda, lay)
             for lado_folha, pag, (l, c), gira, destino in (
-                ("frente", pf, (linha, col), False, frente),
-                ("verso", pa, (vl, vc), girar, verso),
+                ("frente", pf, (linha, col), invertida, frente),
+                ("verso", pa, (vl, vc), girar != invertida, verso),
             ):
                 if livro[pag - 1] is None:     # pagina em branco: nada impresso
                     continue
@@ -259,4 +290,4 @@ def montar(paginas: list[PageObject], saida: Path, cfg: Config, titulo: str,
 
     with open(saida, "wb") as fh:
         escritor.write(fh)
-    return Resultado(n, folhas, total - n - 1, saida)
+    return Resultado(n, folhas, total - n - 1, saida, folhas * lay.por_folha - total)

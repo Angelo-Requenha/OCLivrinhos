@@ -8,7 +8,14 @@
 #            Recorta 8 folhinhas, empilha e grampeia na lateral.
 #   dobra -> recorta 4 retangulos, encaixa um dentro do outro,
 #            dobra ao meio e grampeia na dobra (estilo revistinha).
-modo = corte
+#   dobra_pares -> recorta 4 retangulos como no dobra, mas cada um e
+#            dobrado sozinho (4 paginas seguidas) e as dobras sao
+#            empilhadas e grampeadas perto da dobra. Quase sem paginas
+#            em branco: retangulos que sobram saem vazios.
+#   dobra_dupla -> folha em pe, 4 paginas maiores por lado. Dobra 2 vezes
+#            de cima para baixo, corta so a primeira dobra e grampeia na
+#            segunda. O passo a passo aparece no fim de cada geracao.
+modo = dobra_pares
 
 # Borda de virada configurada na impressora (frente e verso)
 #   longa -> "virar na borda longa" (padrao da maioria das impressoras;

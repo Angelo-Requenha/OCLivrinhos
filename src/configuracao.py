@@ -114,7 +114,7 @@ def _papel(v: str) -> str:
 
 
 CONVERSORES = {
-    "modo": lambda v: _texto(v, {"corte", "dobra"}),
+    "modo": lambda v: _texto(v, {"corte", "dobra", "dobra_dupla", "dobra_pares"}),
     "borda": lambda v: _texto(v, {"curta", "longa"}),
     "papel": _papel,
     "margem_folha_mm": _numero,

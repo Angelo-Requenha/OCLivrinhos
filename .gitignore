@@ -1,2 +1,4 @@
 livrinhos/
 env/
+adjustes.md
+src/__pycache__/*.pyc
